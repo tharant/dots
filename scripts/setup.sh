@@ -49,13 +49,14 @@ AUDIT_LOG=""
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--restow|--adopt|--unstow|--force|--verify] [--decrypt=yes|no|ask]
+Usage: $(basename "$0") [--restow|--adopt|--unstow|--force|--verify [--quiet]] [--decrypt=yes|no|ask]
   (no args)   Full bootstrap: install deps, clone, stow, then decrypt secrets
   --restow    Re-stow all packages (use after git pull)
   --adopt     Adopt existing files into the repo (a single stow --adopt run)
   --unstow    Remove all symlinks managed by stow
   --force     Full bootstrap; force re-decrypt and re-stow (skip freshness checks)
   --verify    Run verification checks on current deployment
+              (--quiet: print only verify.sh's summary line)
   --decrypt=yes|no|ask
               Bootstrap only: decrypt secrets as the last step (yes), skip
               them (no), or ask once at startup (ask, the default; with no
@@ -1553,15 +1554,16 @@ stow_packages() {
 # --- Verify ---
 
 run_verify() {
+    # run_verify [--quiet] — arguments go to verify.sh unchanged
     if [[ ! -f "$DOTS_DIR/scripts/verify.sh" ]]; then
         error "verify.sh not found at $DOTS_DIR/scripts/verify.sh — re-clone the repo."
     fi
     if [[ ! -x "$DOTS_DIR/scripts/verify.sh" ]]; then
         warn "verify.sh is not executable — running it with bash"
-        bash "$DOTS_DIR/scripts/verify.sh"
+        bash "$DOTS_DIR/scripts/verify.sh" "$@"
         return
     fi
-    "$DOTS_DIR/scripts/verify.sh"
+    "$DOTS_DIR/scripts/verify.sh" "$@"
 }
 
 # --- Main ---
@@ -1573,10 +1575,11 @@ main() {
 
     # One mode (the first argument used to be the only one) plus options,
     # in any order
-    local mode="" arg
+    local mode="" arg verify_quiet=""
     for arg in "$@"; do
         case "$arg" in
             --decrypt)   DECRYPT=yes ;;
+            --quiet)     verify_quiet="--quiet" ;;   # verify.sh's own flag
             --decrypt=*) DECRYPT="${arg#--decrypt=}" ;;
             -h|--help|--verify|--unstow|--restow|--adopt|--force)
                 if [[ -n "$mode" && "$mode" != "$arg" ]]; then
@@ -1588,6 +1591,9 @@ main() {
         esac
     done
     case "$mode" in -h|--help) usage ;; esac
+    if [[ -n "$verify_quiet" && "$mode" != "--verify" ]]; then
+        error "--quiet only applies to --verify (see --help)"
+    fi
     case "$DECRYPT" in
         yes|no|ask) ;;
         *) error "--decrypt / DOTS_DECRYPT must be yes, no or ask (got '$DECRYPT')" ;;
@@ -1601,7 +1607,7 @@ main() {
     case "$mode" in
         --verify)
             require_repo
-            run_verify
+            run_verify $verify_quiet
             exit
             ;;
         --unstow)

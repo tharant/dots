@@ -7,7 +7,8 @@
 ## Synopsis
 
 ```
-dots-setup [--restow|--adopt|--unstow|--force|--verify|-h|--help] [--decrypt[=yes|no|ask]]
+dots-setup [--restow|--adopt|--unstow|--force|-h|--help] [--decrypt[=yes|no|ask]]
+dots-setup --verify [--quiet]
 dots-setup            # no args: full bootstrap (install deps, clone, stow,
                       #   seed ~/.packages, then decrypt if answered yes)
 ```
@@ -258,6 +259,7 @@ full run never installs anything from the wishlist itself.
 | `--force` | Full pipeline (decrypt question included) with `FORCE=true` exported to `dots-decrypt`, so every secret is re-decrypted even when the target is newer than its artifact, then all packages re-stowed. There are no other freshness checks in this script to skip. |
 | `--decrypt[=yes\|no\|ask]` | Full and `--force` runs only (accepted and ignored by the other modes): decide up front whether secrets are decrypted as the last step. `yes` (or bare `--decrypt`) decrypts without asking; `no` skips and says how to decrypt later; `ask` (default) asks once at startup, Enter meaning yes. With no terminal to ask on, `ask` decrypts only when `~/.age/keys.txt` exists (no passphrase needed). Any other value is fatal. Overrides `DOTS_DECRYPT`. |
 | `--verify` | Run `scripts/verify.sh` against the current deployment and nothing else. Requires the repo. Run directly when executable, otherwise via `bash` with a warning. |
+| `--quiet` | Only with `--verify`: passed to [dots-verify](dots-verify.md), which then prints only its summary line. Fatal with any other mode (`--quiet only applies to --verify (see --help)`). |
 | `-h`, `--help` | Print usage, exit 0. |
 
 Arguments may come in any order. At most one mode flag (`--restow`,
@@ -296,7 +298,7 @@ modes ever touches secrets, and only the full run and `--force` check
   failed MacPorts download / signature check / install, Alpine run without bash, no privileges when
   required, failed clone, GNU Stow still missing after install (or
   impossible to install in the `--restow`/`--adopt`/`--unstow` modes),
-  unknown option, two mode flags, an invalid `--decrypt`/`DOTS_DECRYPT`
+  unknown option, two mode flags, `--quiet` without `--verify`, an invalid `--decrypt`/`DOTS_DECRYPT`
   value, `verify.sh` missing, and a non-zero exit from `scripts/verify.sh`
   (`--verify`). Non-fatal failures (failed `git pull`, individually failed
   packages, missing expected tools, failed `chsh`, `/etc/shells` or locale
@@ -418,6 +420,7 @@ Check the current deployment without changing anything:
 
 ```bash
 ~/.dots/scripts/setup.sh --verify
+~/.dots/scripts/setup.sh --verify --quiet   # summary line only
 ```
 
 Clone the repo somewhere other than `~/.dots` — `DOTS_DIR` is read on every

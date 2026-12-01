@@ -3,8 +3,11 @@
 dots\-setup \- bootstrap and manage the dots dotfiles deployment
 .SH SYNOPSIS
 .B dots\-setup
-.RB [ \-\-restow | \-\-adopt | \-\-unstow | \-\-force | \-\-verify | \-h | \-\-help ]
+.RB [ \-\-restow | \-\-adopt | \-\-unstow | \-\-force | \-h | \-\-help ]
 .RB [ \-\-decrypt [ =yes | =no | =ask ]]
+.PP
+.B dots\-setup \-\-verify
+.RB [ \-\-quiet ]
 .PP
 .B dots\-setup
 .br
@@ -537,6 +540,14 @@ to be cloned already. It is run directly when executable, otherwise via
 .BR bash (1)
 with a warning.
 .TP
+.B \-\-quiet
+Only with
+.BR \-\-verify :
+passed to
+.BR dots\-verify (1),
+which then prints only its summary line. With any other mode it is a
+fatal error (\(dq\-\-quiet only applies to \-\-verify (see \-\-help)\(dq).
+.TP
 .BR \-h ", " \-\-help
 Print usage and exit 0.
 .PP
@@ -625,7 +636,11 @@ step or impossible to install in the
 .B \-\-adopt
 and
 .B \-\-unstow
-modes; an unknown option, two mode flags, or an invalid
+modes; an unknown option, two mode flags,
+.B \-\-quiet
+without
+.BR \-\-verify ,
+or an invalid
 .BR \-\-decrypt / DOTS_DECRYPT
 value; an absent
 .IR verify.sh ;

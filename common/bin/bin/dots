@@ -576,7 +576,8 @@ execute_secrets() {
     # target prompt is needed here.
     local i src dst at
     for i in $(seq 0 $((P_N - 1))); do
-        [ "${P_KIND[$i]}" = encrypt ] && [ "${P_ANSWER[i]}" = 1 ] || continue
+        [ "${P_KIND[$i]}" = encrypt ] || continue
+        [ "${P_ANSWER[i]}" = 1 ] || continue
         src=${P_PATH[$i]}
         dst=${P_ADOPT[$i]}
         if [ -z "$dst" ]; then
@@ -597,7 +598,8 @@ execute_secrets() {
 stage_accepted() {
     local i p
     for i in $(seq 0 $((P_N - 1))); do
-        [ "${P_KIND[$i]}" = stage ] && [ "${P_ANSWER[i]}" = 1 ] || continue
+        [ "${P_KIND[$i]}" = stage ] || continue
+        [ "${P_ANSWER[i]}" = 1 ] || continue
         p=$(rel_to_root "${P_PATH[$i]}")
         if is_pre_staged "$p"; then
             continue
@@ -617,7 +619,8 @@ stage_accepted() {
 stage_adopt_copies() {
     local i src dest base
     for i in $(seq 0 $((P_N - 1))); do
-        [ "${P_KIND[$i]}" = adopt ] && [ "${P_ANSWER[i]}" = 1 ] || continue
+        [ "${P_KIND[$i]}" = adopt ] || continue
+        [ "${P_ANSWER[i]}" = 1 ] || continue
         src=${P_PATH[$i]}
         dest=${P_EXTRA[$i]}
         if ! mkdir -p "$(dirname "$REPO_ROOT/$dest")"; then
@@ -639,7 +642,8 @@ stow_adopted_packages() {
     # place, and verify/dots status will report the divergence.
     local i pair base pkg stowed=""
     for i in $(seq 0 $((P_N - 1))); do
-        [ "${P_KIND[$i]}" = adopt ] && [ "${P_ANSWER[i]}" = 1 ] || continue
+        [ "${P_KIND[$i]}" = adopt ] || continue
+        [ "${P_ANSWER[i]}" = 1 ] || continue
         pair=${P_ADOPT[$i]}
         base=${pair%%/*}
         pkg=${pair#*/}
