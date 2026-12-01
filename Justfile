@@ -9,9 +9,9 @@ default:
 
 # --- Core ---
 
-# Full bootstrap: install deps, clone, decrypt, stow
-setup:
-  ./scripts/setup.sh
+# Full bootstrap: install deps, clone, stow, decrypt last (args pass through, e.g. --decrypt=no)
+setup *args:
+  ./scripts/setup.sh {{args}}
 
 # Re-stow all packages (use after git pull)
 restow:
