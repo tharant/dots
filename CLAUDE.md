@@ -43,7 +43,8 @@ dots/
 │                    #   not stowed)
 ├── scripts/
 │   ├── setup.sh     # Bootstrap (curl-able): pkg_install dispatcher, platform/distro/env
-│   │                #   detection (macos/linux/bsd + alpine + wsl layers), decrypt, stow
+│   │                #   detection (macos/linux/bsd + alpine + wsl layers), stow, then
+│   │                #   decrypt last (asked at startup; --decrypt=yes|no|ask)
 │   │                #   (macOS: Homebrew on Apple Silicon, MacPorts on Intel —
 │   │                #   Homebrew dropped Intel; DOTS_MACOS_PKG_MGR=brew|port overrides)
 │   ├── verify.sh    # Symlink + permissions health check (stow-ignore aware)
@@ -100,7 +101,7 @@ The decrypt script (`scripts/decrypt.sh`) tries the age identity first and falls
 curl -fsSL https://raw.githubusercontent.com/tharant/dots/main/scripts/setup.sh | bash
 ```
 
-This installs age + GNU Stow, clones the repo to `~/.dots`, prompts for passphrase to decrypt secrets, and stows all configs. Platform is auto-detected via `uname -s`.
+This asks once whether to decrypt secrets (`| bash -s -- --decrypt=yes|no` skips the question), installs age + GNU Stow, clones the repo to `~/.dots`, stows all configs, then decrypts last (passphrase prompt unless `~/.age/keys.txt` exists). Package-manager output goes to `~/.local/state/dots/setup-*.log`; only its warning/error lines reach the terminal. Platform is auto-detected via `uname -s`.
 
 ## Commands
 
@@ -108,7 +109,7 @@ A `Justfile` provides the primary interface. Run `just` to see all recipes.
 
 ```bash
 # Core operations
-just setup                    # Full bootstrap (install deps, clone, decrypt, stow)
+just setup                    # Full bootstrap (install deps, clone, stow, decrypt last)
 just restow                   # Re-stow all packages (after git pull)
 just adopt                    # Adopt existing files into repo, then stow
 just unstow                   # Remove all managed symlinks

@@ -127,7 +127,8 @@ files in your home directory. It is reached for in two situations:
 - **Re-sync after a pull:** after `git pull` brought in a newly encrypted
   secret, run `just decrypt` to materialize it (`just restow` /
   `./scripts/setup.sh --restow` only re-stows and does **not** decrypt; only
-  the full bootstrap and `setup.sh --force` call the decrypt step). The
+  the full bootstrap and `setup.sh --force` call the decrypt step, as their
+  last step and only when its startup question / `--decrypt` said yes). The
   freshness check means the run is cheap when nothing changed;
   `FORCE=true ./scripts/decrypt.sh` re-decrypts everything when you know the
   artifacts moved but their timestamps did not help.

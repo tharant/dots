@@ -1,21 +1,28 @@
-.TH DOTS-SETUP 1 "2026-08-29" "dots" "User Commands"
+.TH DOTS-SETUP 1 "2026-11-30" "dots" "User Commands"
 .SH NAME
 dots\-setup \- bootstrap and manage the dots dotfiles deployment
 .SH SYNOPSIS
 .B dots\-setup
 .RB [ \-\-restow | \-\-adopt | \-\-unstow | \-\-force | \-\-verify | \-h | \-\-help ]
+.RB [ \-\-decrypt [ =yes | =no | =ask ]]
 .PP
 .B dots\-setup
 .br
-(no arguments: full bootstrap \-\- install dependencies, clone, decrypt,
-stow, seed the package wishlist)
+(no arguments: full bootstrap \-\- install dependencies, clone, stow,
+seed the package wishlist, then decrypt secrets if the startup question
+was answered yes)
 .SH DESCRIPTION
 .B dots\-setup
 bootstraps the dots dotfiles repository on a new machine and manages an
-existing deployment. With no arguments it runs the full pipeline in this
-order: install core packages, run preflight checks, clone or update the
-repository, decrypt encrypted secrets, and stow all packages into
-.IR $HOME .
+existing deployment. With no arguments it first settles whether secrets
+will be decrypted (see
+.BR \-\-decrypt ),
+then runs the full pipeline in this order: install core packages, run
+preflight checks, clone or update the repository, stow all packages into
+.IR $HOME ,
+seed the package wishlist, and \-\- last \-\- decrypt encrypted secrets.
+Asking up front and decrypting last means the long install never stops
+halfway for a passphrase.
 .PP
 The script is written to be piped straight from
 .BR curl (1)
@@ -23,11 +30,20 @@ into
 .BR bash (1)
 on a fresh machine (it reattaches stdin to
 .I /dev/tty
-so
+so the decrypt question,
 .BR age (1)
 passphrase prompts and
 .B chsh
-can read from the terminal when stdin is a pipe). On a bare Alpine system
+can read from the terminal when stdin is a pipe). Because bash is then
+reading the rest of the script from that terminal, the script ends every
+mode with an explicit
+.B exit
+inside its main function rather than returning to the top level, where
+bash would wait for another line from the keyboard.
+Options go after
+.B "bash \-s \-\-"
+in that form, for example
+.BR "curl \-fsSL <url> | bash \-s \-\- \-\-decrypt=no" . On a bare Alpine system
 bash, git and curl must be installed first:
 .B "apk add bash git curl".
 .PP
@@ -72,10 +88,24 @@ installer (Homebrew, MacPorts, uv, sdkman), locale\-generation and git (clone/pu
 output is captured in a per\-run audit log at
 .IR ~/.local/state/dots/setup\-<timestamp>.log ,
 whose path is announced at the start of every run. A captured step that
-fails prints the last 20 lines of the log so the error itself stays on the
-terminal, and the end\-of\-run failure summary names the log. Stow and
-decrypt output is not captured: stow conflicts are immediately actionable,
-and the decrypt prompts need the terminal.
+succeeds echoes only the warning and error lines of its own output
+(lines starting with
+.BR W: ,
+.BR E: ,
+.B warning:
+or
+.B error:
+in any case, deduplicated, at most 10), each prefixed with a yellow
+.BR ! ;
+a captured step that fails prints the last 20 lines of its output so the
+error itself stays on the terminal, and the end\-of\-run failure summary
+names the log. The source build of
+.B tmux\-mem\-cpu\-load
+.RB ( cmake ,
+.BR make )
+is captured the same way. Stow and decrypt output is not captured: stow
+conflicts are immediately actionable, and the decrypt prompts need the
+terminal.
 .PP
 Platform and environment detection:
 .B uname \-s
@@ -377,11 +407,16 @@ Either way it sets
 .B "core.hooksPath .githooks"
 in the clone so the shellcheck pre\-commit hook stays active.
 .PP
-Secrets are decrypted by invoking
+Secrets, when the startup decision was yes, are decrypted as the final
+step by invoking
 .I $DOTS_DIR/scripts/decrypt.sh
 with the
 .B FORCE
-value exported to it; stowing runs
+value exported to it. A failed decryption (a wrong passphrase, no
+terminal for the passphrase prompt) is a non\-fatal failure: everything
+else is already deployed, and the summary says to re\-run
+.IR $DOTS_DIR/scripts/decrypt.sh .
+Stowing runs
 .B "stow \-d <dir> \-t $HOME \-\-no\-folding"
 over every package in
 .I common ,
@@ -462,7 +497,7 @@ first if it is missing (which may need privileges). Reports \(dqAll
 symlinks removed.\(dq on success.
 .TP
 .B \-\-force
-Run the full pipeline with
+Run the full pipeline (including the decrypt question) with
 .B FORCE=true
 exported to
 .BR dots\-decrypt (1) ,
@@ -471,6 +506,28 @@ newer than its encrypted artifact. Also re\-stows all packages. There are
 no other freshness checks in the script to skip; effectively
 .B \-\-force
 is the full run plus forced re\-decryption.
+.TP
+.BR \-\-decrypt [ =yes | =no | =ask ]
+Full and
+.B \-\-force
+runs only (accepted and ignored by the other modes): decide up front
+whether secrets are decrypted as the last step.
+.B yes
+(also bare
+.BR \-\-decrypt )
+decrypts without asking;
+.B no
+skips decryption and says how to run it later;
+.B ask
+(the default) asks once at startup,
+.RB \(dqDecrypt " secrets (SSH keys, tokens) at the end of setup? [Y/n]" \(dq,
+where Enter means yes. With no terminal to ask on,
+.B ask
+decrypts only when the age identity
+.I ~/.age/keys.txt
+exists (no passphrase needed) and otherwise skips. Any other value is a
+fatal error. Overrides
+.BR DOTS_DECRYPT .
 .TP
 .B \-\-verify
 Run
@@ -483,17 +540,17 @@ with a warning.
 .BR \-h ", " \-\-help
 Print usage and exit 0.
 .PP
-Only the first argument is inspected. Anything other than the flags above, in
-first position, is a fatal error: \(dqUnknown option: <arg> (see \-\-help)\(dq.
-Arguments after the first are never checked and are silently ignored \-\-
-.B "\-\-restow \-\-force"
-runs
-.B \-\-restow
-and discards
+Arguments may come in any order. At most one mode flag
+.RB ( \-\-restow ,
+.BR \-\-adopt ,
+.BR \-\-unstow ,
 .BR \-\-force ,
-and
-.B "\-\-verify \-\-quiet"
-does the same.
+.BR \-\-verify ,
+.BR \-\-help )
+may be given; two different ones are a fatal error (\(dqOptions <a> and <b>
+cannot be combined (see \-\-help)\(dq), and any other argument is fatal:
+\(dqUnknown option: <arg> (see \-\-help)\(dq. Both are reported before
+anything is installed.
 .SH ENVIRONMENT
 .TP
 .B DOTS_REPO_URL
@@ -514,6 +571,15 @@ clone, so it can also re-point the
 and
 .B \-\-unstow
 modes at a checkout elsewhere.
+.TP
+.B DOTS_DECRYPT
+Default for
+.BR \-\-decrypt :
+.BR yes ,
+.B no
+or
+.B ask
+(the default when unset). The flag wins when both are given.
 .TP
 .B FORCE
 Default \(dqfalse\(dq. Set to \(dqtrue\(dq by
@@ -559,27 +625,22 @@ step or impossible to install in the
 .B \-\-adopt
 and
 .B \-\-unstow
-modes; an unknown option; an absent
-.I verify.sh ; and \-\- because
-.B decrypt_secrets
-and
-.B run_verify
-are not wrapped in conditionals \-\- a non\-zero exit from
-.I scripts/decrypt.sh
-(in the full and
-.B \-\-force
-runs) or from
+modes; an unknown option, two mode flags, or an invalid
+.BR \-\-decrypt / DOTS_DECRYPT
+value; an absent
+.IR verify.sh ;
+and a non\-zero exit from
 .I scripts/verify.sh
 under
-.BR \-\-verify ,
-which aborts the run through the ERR trap.
+.BR \-\-verify .
 .PP
 Non\-fatal failures \-\- for example a package that could not be installed
 individually, a missing expected tool after install, a failed chsh or
 locale generation, or a fallback tarball that could not be downloaded (a
 failed
 .B "git pull"
-is also non\-fatal: the current checkout is kept) \-\- are listed
+is also non\-fatal: the current checkout is kept; so is a failed
+decryption) \-\- are listed
 immediately before the exit.
 .PP
 Note that a run can print warnings and still exit 0 as long as no failure
@@ -669,12 +730,20 @@ Progress, warnings and errors are printed to standard output with
 prefixed markers. The ERR trap reports \(dqStep failed with exit code
 N. Run with \-\-help for options.\(dq and exits 1. Non\-fatal step
 failures are collected and summarised at the end as a WARNING list before
-the script exits 1.
+the script exits 1 (without the ERR trap's line). Warning and error lines
+from otherwise successful package\-manager steps are shown indented under
+the step's status line, prefixed with
+.BR ! .
 .SH EXAMPLES
 .TP
 Full bootstrap over a pipe on a fresh machine:
 .nf
 curl \-fsSL https://raw.githubusercontent.com/tharant/dots/main/scripts/setup.sh | bash
+.fi
+.TP
+The same, deciding about secrets up front (no question asked):
+.nf
+curl \-fsSL https://raw.githubusercontent.com/tharant/dots/main/scripts/setup.sh | bash \-s \-\- \-\-decrypt=no
 .fi
 .TP
 Re\-apply everything after a git pull:
@@ -711,20 +780,6 @@ Clone somewhere else:
 .nf
 DOTS_DIR=$HOME/src/dots ~/.dots/scripts/setup.sh
 .fi
-.SH BUGS
-The usage text baked into the script itself (printed by
-.B \-h
-or
-.BR \-\-help )
-is out of date: it lists only
-.B "\-\-restow \-\-adopt \-\-unstow \-\-force \-\-verify"
-and describes
-.B \-\-adopt
-as \(dqAdopt existing files into the repo, then re\-stow\(dq, even though
-.B \-\-adopt
-is a single stow run and the script's own error messages point at
-.B \-\-help .
-This page, not that text, is authoritative.
 .SH SEE ALSO
 .BR dots\-encrypt (1),
 .BR dots\-decrypt (1),

@@ -11,8 +11,13 @@ set -euo pipefail
 #
 # Output policy: the terminal carries only ==> status lines; package-manager,
 # installer and git output is captured in a per-run audit log
-# (~/.local/state/dots/setup-<timestamp>.log), whose tail is printed when a
-# quiet-wrapped step fails.
+# (~/.local/state/dots/setup-<timestamp>.log). A quiet-wrapped step that
+# succeeds echoes only the warning/error lines of its output; one that fails
+# prints the tail of its output.
+#
+# Secrets: asked once at startup (or --decrypt=yes|no|ask, DOTS_DECRYPT) and
+# decrypted as the very last step, so a long install never stalls on a
+# passphrase prompt halfway through.
 #
 # Alpine bootstrap (busybox-only base image): this script needs bash, git and
 # curl up front, so on a bare Alpine box run the two-step bootstrap:
@@ -26,6 +31,7 @@ set -euo pipefail
 REPO_URL="${DOTS_REPO_URL:-https://github.com/tharant/dots.git}"
 DOTS_DIR="${DOTS_DIR:-$HOME/.dots}"
 FORCE="${FORCE:-false}"
+DECRYPT="${DOTS_DECRYPT:-ask}"   # yes | no | ask (resolved to yes/no at startup)
 
 PLATFORM=""
 DISTRO=""
@@ -43,13 +49,21 @@ AUDIT_LOG=""
 
 usage() {
     cat <<EOF
-Usage: $(basename "$0") [--restow] [--adopt] [--unstow] [--force] [--verify]
-  (no args)   Full bootstrap: install deps, clone, decrypt, stow
+Usage: $(basename "$0") [--restow|--adopt|--unstow|--force|--verify] [--decrypt=yes|no|ask]
+  (no args)   Full bootstrap: install deps, clone, stow, then decrypt secrets
   --restow    Re-stow all packages (use after git pull)
-  --adopt     Adopt existing files into the repo, then re-stow
+  --adopt     Adopt existing files into the repo (a single stow --adopt run)
   --unstow    Remove all symlinks managed by stow
-  --force     Force re-decrypt and re-stow (skip freshness checks)
+  --force     Full bootstrap; force re-decrypt and re-stow (skip freshness checks)
   --verify    Run verification checks on current deployment
+  --decrypt=yes|no|ask
+              Bootstrap only: decrypt secrets as the last step (yes), skip
+              them (no), or ask once at startup (ask, the default; with no
+              terminal to ask on, decrypt only if ~/.age/keys.txt exists).
+              Bare --decrypt means yes. Env: DOTS_DECRYPT.
+
+Via curl, pass options after "bash -s --":
+  curl -fsSL <setup.sh url> | bash -s -- --decrypt=no
 
 Privileges: run as root, or with sudo/doas available.
 
@@ -73,11 +87,6 @@ error() { echo -e "\033[1;31m==> ERROR:\033[0m $*"; exit 1; }
 # Track failures for non-fatal errors
 FAILURES=()
 
-on_error() {
-    local exit_code=$?
-    error "Step failed with exit code $exit_code. Run with --help for options."
-}
-
 report_failures() {
     if [[ ${#FAILURES[@]} -gt 0 ]]; then
         warn "The following steps had issues:"
@@ -94,7 +103,6 @@ finish() {
         info "Done! $SUCCESS_MSG"
         info "Log out and back in (or source ~/.bashrc) for changes to take effect."
     else
-        # exit (not return) so the ERR trap does not print a second message
         return 1
     fi
 }
@@ -211,18 +219,38 @@ init_audit_log() {
 
 quiet() {
     # quiet <cmd...> — run a verbose sub-step with stdout/stderr captured in
-    # the audit log. On failure the tail of the log is printed so the error
-    # itself stays on the terminal; the caller reports/records the failure
-    # (FAILURES or error()) exactly as before. `|| rc=$?` (not a plain call
-    # followed by rc=$?) both captures the real exit code and keeps errexit
-    # from firing inside this function, whatever context the caller used.
-    local rc=0
+    # the audit log (written live, so it can be tailed). Only this step's
+    # slice of the log (from byte offset $start) is inspected afterwards: on
+    # success its warning/error lines are echoed (step_warnings), on failure
+    # its last 20 lines. The caller reports/records the failure (FAILURES or
+    # error()) exactly as before. `|| rc=$?` (not a plain call followed by
+    # rc=$?) both captures the real exit code and keeps errexit from firing
+    # inside this function, whatever context the caller used.
+    local rc=0 start
+    start=$(( $(wc -c <"$AUDIT_LOG") + 1 ))
     "$@" >>"$AUDIT_LOG" 2>&1 || rc=$?
     if [[ $rc -ne 0 ]]; then
-        warn "Step failed (exit $rc) — last 20 lines of $AUDIT_LOG:"
-        tail -20 "$AUDIT_LOG" >&2
+        warn "Step failed (exit $rc) — last 20 lines (full log: $AUDIT_LOG):"
+        tail -c +"$start" "$AUDIT_LOG" | tail -20 >&2
+    else
+        tail -c +"$start" "$AUDIT_LOG" | step_warnings
     fi
     return $rc
+}
+
+step_warnings() {
+    # Echo (deduplicated, at most 10) the lines of a successful step's output
+    # that a package manager or installer flagged: apt's W:/E:, apk's
+    # WARNING:/ERROR:, brew/port/dnf/pacman's Warning:/Error: (any case).
+    # Anchored at line start, so compiler diagnostics (file.c:1: warning:)
+    # and words inside ordinary progress lines do not match.
+    local line
+    tr -d '\r' |
+        grep -iE '^[[:space:]]*(warning|error|w|e)[[:space:]]*:' |
+        awk '!seen[$0]++' | head -10 |
+        while IFS= read -r line; do
+            echo -e "    \033[1;33m!\033[0m $line" >&2
+        done || true   # grep finds nothing on a clean step: not an error (pipefail)
 }
 
 reattach_tty() {
@@ -811,7 +839,7 @@ alpine_prepare() {
         echo "${main_line%/main}/community" | run_priv tee -a /etc/apk/repositories >/dev/null
     fi
     info "Refreshing apk indexes..."
-    run_priv apk update
+    quiet run_priv apk update || warn "apk update failed — installing from the cached indexes"
 }
 
 el_prepare() {
@@ -1199,8 +1227,8 @@ install_tmux_mem_cpu_load() {
         return 0
     fi
     if (cd "$tmp/tmux-mem-cpu-load-${version#v}" &&
-            cmake . -DCMAKE_BUILD_TYPE=Release >/dev/null &&
-            make -C . >/dev/null); then
+            quiet cmake . -DCMAKE_BUILD_TYPE=Release &&
+            quiet make -C .); then
         run_priv install -m 0755 "$tmp/tmux-mem-cpu-load-${version#v}/tmux-mem-cpu-load" /usr/local/bin/tmux-mem-cpu-load
         rm -rf "$tmp"
         info "Installed tmux-mem-cpu-load to /usr/local/bin"
@@ -1401,9 +1429,45 @@ seed_packages() {
 
 # --- Decrypt secrets ---
 
+resolve_decrypt() {
+    # Settle DECRYPT to yes/no once, at startup, so the long install that
+    # follows never waits on a question. ask: prompt on the terminal (stdin
+    # is already reattached to /dev/tty by reattach_tty); with no terminal,
+    # decrypt only when the age identity is present (no passphrase needed).
+    case "$DECRYPT" in
+        yes|no) ;;
+        ask)
+            if [[ -t 0 ]]; then
+                local ans=""
+                read -r -p "$(echo -e "\033[1;34m==>\033[0m") Decrypt secrets (SSH keys, tokens) at the end of setup? [Y/n] " ans || ans=""
+                case "$ans" in
+                    [Nn]*) DECRYPT=no ;;
+                    *)     DECRYPT=yes ;;
+                esac
+            elif [[ -f "$HOME/.age/keys.txt" ]]; then
+                DECRYPT=yes
+            else
+                DECRYPT=no
+                info "No terminal to ask on and no ~/.age/keys.txt — secrets will not be decrypted"
+            fi
+            ;;
+    esac
+    if [[ "$DECRYPT" == "yes" ]]; then
+        info "Secrets will be decrypted as the last step"
+    else
+        info "Skipping secrets (decrypt later: $DOTS_DIR/scripts/decrypt.sh, or just decrypt)"
+    fi
+}
+
 decrypt_secrets() {
+    # Last step of a bootstrap. Non-fatal: everything else is already in
+    # place, so a wrong passphrase only leaves the secrets for a re-run.
+    [[ "$DECRYPT" == "yes" ]] || return 0
     info "Decrypting secrets..."
-    FORCE="$FORCE" "$DOTS_DIR/scripts/decrypt.sh"
+    if ! FORCE="$FORCE" "$DOTS_DIR/scripts/decrypt.sh"; then
+        warn "Decryption failed — re-run: $DOTS_DIR/scripts/decrypt.sh"
+        FAILURES+=("decrypt: secrets")
+    fi
 }
 
 # --- Stow dotfiles ---
@@ -1503,23 +1567,42 @@ run_verify() {
 # --- Main ---
 
 main() {
-    trap on_error ERR
+    # Inline handler, not a function: shellcheck cannot see a trap-only
+    # function being called once main ends in exit (SC2317)
+    trap 'error "Step failed with exit code $?. Run with --help for options."' ERR
+
+    # One mode (the first argument used to be the only one) plus options,
+    # in any order
+    local mode="" arg
+    for arg in "$@"; do
+        case "$arg" in
+            --decrypt)   DECRYPT=yes ;;
+            --decrypt=*) DECRYPT="${arg#--decrypt=}" ;;
+            -h|--help|--verify|--unstow|--restow|--adopt|--force)
+                if [[ -n "$mode" && "$mode" != "$arg" ]]; then
+                    error "Options $mode and $arg cannot be combined (see --help)"
+                fi
+                mode="$arg"
+                ;;
+            *) error "Unknown option: $arg (see --help)" ;;
+        esac
+    done
+    case "$mode" in -h|--help) usage ;; esac
+    case "$DECRYPT" in
+        yes|no|ask) ;;
+        *) error "--decrypt / DOTS_DECRYPT must be yes, no or ask (got '$DECRYPT')" ;;
+    esac
+
     detect_env
     reattach_tty
     detect_privilege
-    case "${1:-}" in
-        -h|--help) usage ;;
-        *)         init_audit_log ;;
-    esac
+    init_audit_log
 
-    case "${1:-}" in
-        -h|--help)
-            usage
-            ;;
+    case "$mode" in
         --verify)
             require_repo
             run_verify
-            return
+            exit
             ;;
         --unstow)
             require_repo
@@ -1531,35 +1614,30 @@ main() {
             require_repo
             ensure_tool stow || error "GNU Stow is required but could not be installed."
             install_tmux_powerline
-            stow_packages "$1"
+            stow_packages "$mode"
             ;;
-        --force)
-            FORCE=true
+        --force|"")
+            [[ "$mode" == "--force" ]] && FORCE=true
+            resolve_decrypt
             require_priv
             install_core
             preflight_checks
             setup_repo
             install_tmux_powerline
-            decrypt_secrets
             stow_packages
             seed_packages
-            ;;
-        "")
-            require_priv
-            install_core
-            preflight_checks
-            setup_repo
-            install_tmux_powerline
             decrypt_secrets
-            stow_packages
-            seed_packages
-            ;;
-        *)
-            error "Unknown option: $1 (see --help)"
             ;;
     esac
 
-    finish
+    # exit, not return: under `curl ... | bash` bash reads this script from
+    # stdin, which reattach_tty pointed at the terminal, so returning to the
+    # top level would make bash wait for its next line on the keyboard — the
+    # run sat there after its last message until Ctrl-C.
+    # finish already listed the failures; || keeps the ERR trap from adding
+    # a generic "Step failed" line after them
+    finish || exit 1
+    exit 0
 }
 
 main "$@"

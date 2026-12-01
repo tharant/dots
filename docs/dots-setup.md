@@ -7,9 +7,9 @@
 ## Synopsis
 
 ```
-dots-setup [--restow|--adopt|--unstow|--force|--verify|-h|--help]
-dots-setup            # no args: full bootstrap (install deps, clone, decrypt, stow,
-                      #   seed ~/.packages)
+dots-setup [--restow|--adopt|--unstow|--force|--verify|-h|--help] [--decrypt[=yes|no|ask]]
+dots-setup            # no args: full bootstrap (install deps, clone, stow,
+                      #   seed ~/.packages, then decrypt if answered yes)
 ```
 
 ## Description
@@ -17,22 +17,35 @@ dots-setup            # no args: full bootstrap (install deps, clone, decrypt, s
 `setup.sh` is the entry point for every machine in the [dots](../README.md)
 fleet. With no arguments it runs the full pipeline, in this order:
 
+0. Settle whether secrets will be decrypted (`--decrypt`, `DOTS_DECRYPT`, or
+   one question at startup: `Decrypt secrets (SSH keys, tokens) at the end of
+   setup? [Y/n]`). Asking up front means the long install never stops
+   halfway for an answer or a passphrase.
 1. Install core packages (platform-specific, see below).
 2. Run preflight checks (git present, curl present, bash under Alpine).
 3. Clone the repo to `~/.dots` — or `git pull --ff-only` an existing clone
    (`--autostash` if the working tree is dirty; a failed pull keeps the
    current checkout). Either way it sets `core.hooksPath .githooks` so the
    shellcheck pre-commit hook stays active.
-4. Decrypt secrets by invoking `scripts/decrypt.sh` (see
-   [dots-decrypt](dots-decrypt.md)), passing the current `FORCE` value.
-5. Stow every package into `$HOME`.
-6. Seed `~/.packages` from the repo template, if the machine has no wishlist
+4. Stow every package into `$HOME`.
+5. Seed `~/.packages` from the repo template, if the machine has no wishlist
    yet (see the [packages](packages.md) shim).
+6. Last, if step 0 said yes: decrypt secrets by invoking `scripts/decrypt.sh`
+   (see [dots-decrypt](dots-decrypt.md)), passing the current `FORCE` value.
+   A failed decryption (wrong passphrase, no terminal for the prompt) is
+   non-fatal — everything else is already deployed — and the summary says
+   to re-run `scripts/decrypt.sh`.
 
 The script is written to be piped straight from `curl` into `bash` on a fresh
 machine. When stdin is a pipe it reattaches stdin to `/dev/tty` (guarded by a
 test open, so CI containers without a controlling terminal do not break)
-because the age passphrase prompt and `chsh` need a real TTY. On a **bare
+because the decrypt question, the age passphrase prompt and `chsh` need a
+real TTY. Since bash then reads the rest of the script from that terminal,
+every mode ends with an explicit `exit` inside `main` instead of returning to
+the top level, where bash would sit waiting for another line from the
+keyboard (the old "hangs after *Log out and back in*" behaviour). Pass
+options through the pipe with `bash -s --`:
+`curl -fsSL <url> | bash -s -- --decrypt=no`. On a **bare
 Alpine** box, bash/git/curl must exist first:
 
 ```
@@ -58,11 +71,15 @@ including the one-time `apt-get update` / `port selfupdate`), installer
 (Homebrew, MacPorts, uv, sdkman),
 locale-generation and git (clone/pull) output is captured in a per-run audit
 log at `~/.local/state/dots/setup-<timestamp>.log`, whose path is announced
-at the start of every run. A captured step that fails prints the last 20
-lines of the log so the error itself stays on the terminal, and the
-end-of-run failure summary names the log. Stow and decrypt output is not
-captured: stow conflicts are immediately actionable, and the decrypt prompts
-need the terminal.
+at the start of every run. A captured step that succeeds echoes only the
+warning and error lines of its own output — lines starting with `W:`, `E:`,
+`warning:` or `error:` in any case (apt, apk, brew, port, dnf, pacman),
+deduplicated, at most 10 — indented under its status line with a yellow `!`.
+A captured step that fails prints the last 20 lines of its output so the
+error itself stays on the terminal, and the end-of-run failure summary names
+the log. The `tmux-mem-cpu-load` source build (`cmake`, `make`) is captured
+the same way. Stow and decrypt output is not captured: stow conflicts are
+immediately actionable, and the decrypt prompts need the terminal.
 
 **Detection.** `uname -s` maps Darwin→`macos`, Linux→`linux`, and anything
 matching `*BSD`→`bsd`; anything else is fatal ("Unsupported platform"). On
@@ -234,31 +251,26 @@ full run never installs anything from the wishlist itself.
 
 | Flag | Effect |
 | --- | --- |
-| *(none)* | Full bootstrap: install packages, clone/pull, decrypt secrets, stow. |
+| *(none)* | Full bootstrap: ask about secrets, install packages, clone/pull, stow, seed `~/.packages`, decrypt secrets last. |
 | `--restow` | Re-stow all packages (`--restow`). Use after a `git pull`. Requires the repo to be cloned; installs `stow` if missing, otherwise installs nothing and does not decrypt. |
 | `--adopt` | Adopt existing `$HOME` files into the repo in a single stow run (`--adopt`; there is no separate re-stow pass). Requires the repo to be cloned; installs `stow` if missing, otherwise installs nothing and does not decrypt. See the [stow adopt workflow](stow-adopt-workflow.md). |
 | `--unstow` | Remove all managed symlinks (`--no-folding --delete`). Requires the repo to be cloned; installs `stow` first if missing. Success message: "All symlinks removed." |
-| `--force` | Full pipeline with `FORCE=true` exported to `dots-decrypt`, so every secret is re-decrypted even when the target is newer than its artifact, then all packages re-stowed. There are no other freshness checks in this script to skip. |
+| `--force` | Full pipeline (decrypt question included) with `FORCE=true` exported to `dots-decrypt`, so every secret is re-decrypted even when the target is newer than its artifact, then all packages re-stowed. There are no other freshness checks in this script to skip. |
+| `--decrypt[=yes\|no\|ask]` | Full and `--force` runs only (accepted and ignored by the other modes): decide up front whether secrets are decrypted as the last step. `yes` (or bare `--decrypt`) decrypts without asking; `no` skips and says how to decrypt later; `ask` (default) asks once at startup, Enter meaning yes. With no terminal to ask on, `ask` decrypts only when `~/.age/keys.txt` exists (no passphrase needed). Any other value is fatal. Overrides `DOTS_DECRYPT`. |
 | `--verify` | Run `scripts/verify.sh` against the current deployment and nothing else. Requires the repo. Run directly when executable, otherwise via `bash` with a warning. |
 | `-h`, `--help` | Print usage, exit 0. |
 
-Only the first argument is inspected. Any value other than the flags above, in
-first position, is fatal: `Unknown option: <arg> (see --help)`. Arguments after
-the first are never checked and are silently ignored —
-`setup.sh --restow --force` runs `--restow` and discards `--force`, and
-`setup.sh --verify --quiet` does the same. (`dots-encrypt` and `dots-decrypt`
-document the same behaviour for their own surplus arguments.)
+Arguments may come in any order. At most one mode flag (`--restow`,
+`--adopt`, `--unstow`, `--force`, `--verify`, `--help`) may be given — two
+different ones are fatal (`Options <a> and <b> cannot be combined (see
+--help)`) — and anything else is fatal too: `Unknown option: <arg> (see
+--help)`. Both are reported before anything is installed.
 
 Note that `--restow`/`--adopt`/`--unstow` will install `stow` first if it is
 missing (which may need privileges); `--verify` installs nothing. None of these
 modes ever touches secrets, and only the full run and `--force` check
 `require_priv` up front.
 
-This page is authoritative for the flags. The usage text baked into
-`setup.sh` itself (printed by `-h`/`--help`) is out of date: it omits
-`-h`/`--help` even though the flags work and the script's error messages
-point at `--help`, and it describes `--adopt` as "then re-stow" although
-adoption is a single stow run.
 
 ## Environment
 
@@ -266,6 +278,7 @@ adoption is a single stow run.
 | --- | --- | --- |
 | `DOTS_REPO_URL` | Repository cloned when `~/.dots/.git` does not exist. Never used to re-point an existing clone (it is pulled, not re-cloned). | `https://github.com/tharant/dots.git` |
 | `DOTS_DIR` | Where the repo lives / is cloned. Read on every run to locate the clone — not only for the initial one — so it can also re-point the other modes at a checkout elsewhere. | `$HOME/.dots` |
+| `DOTS_DECRYPT` | Default for `--decrypt`: `yes`, `no` or `ask`. The flag wins when both are given. | `ask` |
 | `FORCE` | Passed through to `dots-decrypt`; `--force` sets it to `true`. | `false` |
 | `WSL_DISTRO_NAME` | Read during detection; non-empty marks the environment as WSL and enables the `wsl` stow layer. | — |
 | `DOTS_MACOS_PKG_MGR` | macOS only: `brew` or `port` forces the package manager (any other value is fatal). Homebrew is still never installed on an Intel Mac. | unset (auto-detect) |
@@ -283,16 +296,16 @@ adoption is a single stow run.
   failed MacPorts download / signature check / install, Alpine run without bash, no privileges when
   required, failed clone, GNU Stow still missing after install (or
   impossible to install in the `--restow`/`--adopt`/`--unstow` modes),
-  unknown option, `verify.sh` missing — and, because the decrypt and verify
-  steps are not conditional, a non-zero exit from `scripts/decrypt.sh`
-  (full and `--force` runs) or from `scripts/verify.sh` (`--verify`) aborts
-  the run through the ERR trap. Non-fatal failures (failed `git pull`,
-  individually failed packages, missing expected tools, failed `chsh`,
-  `/etc/shells` or locale generation, failed fallback downloads) are
-  summarised as a WARNING list just before the exit.
+  unknown option, two mode flags, an invalid `--decrypt`/`DOTS_DECRYPT`
+  value, `verify.sh` missing, and a non-zero exit from `scripts/verify.sh`
+  (`--verify`). Non-fatal failures (failed `git pull`, individually failed
+  packages, missing expected tools, failed `chsh`, `/etc/shells` or locale
+  generation, failed fallback downloads, failed decryption) are summarised
+  as a WARNING list just before the exit.
 
-The ERR trap also reports `Step failed with exit code N. Run with --help for
-options.` and exits 1. A run can print plenty of WARNING lines and still exit
+A fatal error inside a step is reported by the ERR trap as `Step failed with
+exit code N. Run with --help for options.` and exits 1; the non-fatal
+summary exits 1 without that line. A run can print plenty of WARNING lines and still exit
 0 — only recorded *failures* flip the exit status.
 
 ## Files
@@ -325,7 +338,7 @@ options.` and exits 1. A run can print plenty of WARNING lines and still exit
 
 `dots-setup` (this page) is the first contact with a machine: it performs the
 platform, distro, package-manager and privilege detection itself, installs
-toolchains, clones the repo, decrypts, and stows. The full run is the only
+toolchains, clones the repo, stows, and decrypts. The full run is the only
 path that installs the whole dependency set (the `--restow`/`--adopt`/
 `--unstow` modes will only install `stow` when it is missing), so those modes
 assume a previous full run (or an already-installed `stow`).
@@ -336,9 +349,10 @@ Relationships to the other three siblings:
   edit a secret on a working machine you re-encrypt it there, commit both
   age artifacts, and other machines pick the change up on their next
   `dots-setup` full run (or `--force`).
-- **[dots-decrypt](dots-decrypt.md)** — invoked by `dots-setup` for the
-  decrypt step of the full and `--force` runs; callable on its own for
-  targeted re-decryption.
+- **[dots-decrypt](dots-decrypt.md)** — invoked by `dots-setup` as the last
+  step of the full and `--force` runs (when the startup answer was yes);
+  callable on its own for targeted re-decryption, or later when the
+  bootstrap skipped secrets.
 - **[dots-verify](dots-verify.md)** — invoked by `dots-setup --verify`;
   the full run does not call it, so verify remains opt-in on top of setup.
 
@@ -358,6 +372,13 @@ Full bootstrap on a fresh machine (macOS, Linux or BSD):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/tharant/dots/main/scripts/setup.sh | bash
+```
+
+The same, deciding about secrets up front so nothing is asked (`yes` to
+decrypt at the end instead):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/tharant/dots/main/scripts/setup.sh | bash -s -- --decrypt=no
 ```
 
 Two-step bootstrap on a bare Alpine container (bash, git and curl are needed

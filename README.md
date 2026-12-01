@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/tharant/dots/main/scripts/setup.sh 
 ./scripts/setup.sh
 ```
 
-This installs all dependencies (git, bash 5, age, GNU Stow, just, tmux, shellcheck, core tools), clones the repo to `~/.dots`, decrypts secrets (age key if present, else passphrase prompt — prompts attach to the real TTY even under `curl | bash`), and symlinks configs into `$HOME`.
+This installs all dependencies (git, bash 5, age, GNU Stow, just, tmux, shellcheck, core tools), clones the repo to `~/.dots`, symlinks configs into `$HOME`, and — last — decrypts secrets (age key if present, else passphrase prompt — prompts attach to the real TTY even under `curl | bash`). It asks once at startup whether to decrypt; skip the question with `| bash -s -- --decrypt=yes` (or `=no`). Package-manager output goes to a per-run log under `~/.local/state/dots/`; only its warnings and errors reach the terminal.
 
 **Alpine first step** (busybox-only base — the one-liner needs bash, git, and curl first):
 
