@@ -65,7 +65,7 @@ In opencode-v2, all matching files below are loaded into every session automatic
 ]
 ```
 
-Skills are **not** loaded through `instructions`; `~/.agents/skills/<id>/SKILL.md` is auto-discovered by OpenCode. The canonical source for all of this is the private dots package `common/agents/.agents` (deployed to `~/.agents`). Edit there and restow; never create a topic directly under `~/.agents`. New `*.md` files in an already-registered directory are picked up at the next config load. Use the `add-rules` skill for a new topic.
+Skills are **not** loaded through `instructions`; `~/.agents/skills/<id>/SKILL.md` is auto-discovered by OpenCode. The canonical source for all of this is the dots package `common/agents/.agents` (deployed to `~/.agents`). `dots` is public, so keep lab topology and credentials in the private homelab repo. Edit the package and restow; never create a topic directly under `~/.agents`. New `*.md` files in an already-registered directory are picked up at the next config load. Use the `add-rules` skill for a new topic.
 
 Read `runtimes.md`, `security.md`, `homelab.md`, `ids.md`, `persistence.md`, and `git/DEFAULT.md` before acting. Under other agent harnesses (no `instructions` support), discover and read every rule file before starting work:
 
