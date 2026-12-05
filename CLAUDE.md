@@ -13,10 +13,13 @@ Central dotfiles repository for bash across macOS, Debian flavors, Alpine, WSL2,
 ```
 dots/
 ├── common/          # Shared configs across all platforms (GNU Stow packages)
+│   ├── agents/      # ~/.agents: global agent rules (hard invariants, runtimes, security)
 │   ├── bash/        # .bashrc (with .bashrc.platform.d hook), aliases, functions, ...
 │   ├── bin/         # ~/bin shims: loadavg(1), tmux-copy(1), runtimes(1), dots(1),
 │   │                #   packages(1), trash(1)
 │   │                #   (portable, one file for all; documented in docs/)
+│   ├── claude/      # ~/.claude/CLAUDE.md: imports the agent rules
+│   ├── codex/       # ~/.codex/AGENTS.md: points at the agent rules
 │   ├── direnv/      # .config/direnv (direnvrc use_* helpers, direnv.toml),
 │   │                #   active ~/.envrc tree root + ~/.runtimesrc defaults
 │   │                #   (LTS: python 3.12, node 24, java 25)

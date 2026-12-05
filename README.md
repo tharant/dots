@@ -42,8 +42,11 @@ Detection: `uname -s` (platform), `/etc/os-release` (distro), `/proc/version` + 
 ```
 dots/
 ├── common/            # Cross-platform configs (Stow packages)
+│   ├── agents/        # ~/.agents: global agent rules (hard invariants, runtimes, security)
 │   ├── bash/          # .bashrc, .bash_aliases, .bash_functions, ...
 │   ├── bin/           # ~/bin shims: loadavg, tmux-copy, runtimes, packages, trash (capability-detecting)
+│   ├── claude/        # ~/.claude/CLAUDE.md: imports the agent rules
+│   ├── codex/         # ~/.codex/AGENTS.md: points at the agent rules
 │   ├── direnv/        # .config/direnv (direnvrc use_* helpers, direnv.toml), ~/.envrc root + ~/.runtimesrc defaults
 │   ├── git/           # .gitconfig, .gitignore_global
 │   ├── nvim/          # .config/nvim/init.lua (coc.nvim, clipboard-guarded)
