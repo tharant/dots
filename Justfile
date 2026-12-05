@@ -29,6 +29,14 @@ adopt:
 verify:
   ./scripts/verify.sh
 
+# Apply the dots-managed OpenCode permissions to the live config
+opencode-permissions:
+  ./scripts/apply-opencode-permissions.py
+
+# Check the live OpenCode permissions match dots
+opencode-permissions-check:
+  ./scripts/apply-opencode-permissions.py --check
+
 # Encrypt a plaintext file
 encrypt FILE:
   ./scripts/encrypt.sh "{{ FILE }}"
