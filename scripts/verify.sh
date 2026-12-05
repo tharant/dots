@@ -95,6 +95,63 @@ check_symlinks() {
 check_symlinks "$REPO_DIR/common" "common"
 check_symlinks "$REPO_DIR/$PLATFORM" "$PLATFORM"
 
+# --- Agent rules ---
+
+section "Agent rules"
+if [[ -d "$HOME/.agents" ]]; then
+    regular_found="$(find "$HOME/.agents" -type f -print -quit 2>/dev/null)"
+    if [[ -z "$regular_found" ]]; then
+        pass "$HOME/.agents has no regular files (all leaves are symlinks)"
+    else
+        fail "$HOME/.agents has an untracked regular file: $regular_found"
+    fi
+
+    tilde='~'
+    claude_adapter="$HOME/.claude/CLAUDE.md"
+    if [[ -f "$claude_adapter" ]]; then
+        while IFS= read -r import; do
+            import_path="${import#@}"
+            case "$import_path" in
+                "$tilde"/*) import_path="$HOME/${import_path#"$tilde"/}" ;;
+            esac
+            if [[ -f "$import_path" ]]; then
+                pass "Claude Code import $import"
+            else
+                fail "Claude Code import $import does not resolve"
+            fi
+        done < <(grep -oE '^@[^[:space:]]+' "$claude_adapter" 2>/dev/null)
+    else
+        fail "$claude_adapter missing"
+    fi
+
+    codex_adapter="$HOME/.codex/AGENTS.md"
+    if [[ -f "$codex_adapter" ]]; then
+        while IFS= read -r listed; do
+            listed_path="${listed#- }"
+            case "$listed_path" in
+                "$tilde"/*) listed_path="$HOME/${listed_path#"$tilde"/}" ;;
+            esac
+            if [[ -f "$listed_path" ]]; then
+                pass "Codex rule $listed"
+            else
+                fail "Codex rule $listed does not resolve"
+            fi
+        done < <(grep -oE '^- ~/\.agents/[^[:space:]]+' "$codex_adapter" 2>/dev/null)
+    else
+        fail "$codex_adapter missing"
+    fi
+
+    if [[ -x "$REPO_DIR/scripts/apply-opencode-permissions.py" ]]; then
+        if "$REPO_DIR/scripts/apply-opencode-permissions.py" --check >/dev/null 2>&1; then
+            pass "OpenCode permissions match the dots template"
+        else
+            fail "OpenCode permissions drift from the dots template"
+        fi
+    fi
+else
+    fail "$HOME/.agents missing"
+fi
+
 # --- File permissions ---
 
 section "File permissions"
