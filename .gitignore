@@ -42,6 +42,14 @@ common/vim/.vim/.theme
 tags
 doc/tags
 .claude/
+# ...except the global Claude Code rule adapter, a tracked config leaf
+!common/claude/.claude/
+common/claude/.claude/*
+!common/claude/.claude/CLAUDE.md
+
+# Python bytecode from scripts/
+__pycache__/
+*.pyc
 
 # sbt/ivy2 runtime caches inside stowed dotdirs (leaf-files-only policy,
 # see docs/stow-packages.md — config leaves are tracked, caches never are)
